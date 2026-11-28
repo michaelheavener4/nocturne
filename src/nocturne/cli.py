@@ -30,7 +30,7 @@ def demo(args) -> int:
     payload={"question":brief.proposed_questions[0] if brief.proposed_questions else None,"assumptions":brief.assumptions,"execution":execution,"analysis":report.metrics,"repetition_report":repetition,"memory_id":item_id,"midi":str(midi)}
     if args.render:
         try:
-            rendered=render_midi(midi)
+            rendered=render_midi(midi, tempo_bpm=plan.tempo)
         except RenderError as exc:
             print(exc, file=sys.stderr); return 1
         payload["wav"]=str(rendered.wav)

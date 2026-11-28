@@ -37,13 +37,14 @@ jobs:
       - name: Install
         run: pip install -e .
 
-      - name: Pytest
+      - name: Verify gate (pytest + probes)
         run: |
           if [ -d tests ]; then
             pip install -e ".[dev]"
-            python -m pytest -q tests
+            python tools/check_contracts.py
+            python tools/verify.py
           else
-            echo "tests/ not in this tree; skipping pytest"
+            echo "tests/ not in this tree; skipping verify gate"
           fi
 
       - name: Demo smoke

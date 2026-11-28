@@ -5,9 +5,9 @@ from pathlib import Path
 
 from .arrangement import ArrangementPlanner
 from .daw import AbletonBridgeAdapter, MockDAW
-from .song import plan_song, requested_form, wants_full_song
+from .song import form_used, plan_song, requested_form, wants_full_song
 from .llm import ModelResult, OpenCodeProvider
-from .intent import IntentInterpreter
+from .intent import IntentInterpreter, parse_feedback
 from .memory import SoundMemory
 from .models import ArrangementPlan, CreativeBrief, MemoryItem
 from .midi import write_midi
@@ -92,18 +92,64 @@ class CreativeSession:
                         break
         return frozen
 
+    @staticmethod
+    def _apply_song_feedback(plan: ArrangementPlan, feedback: str, previous: ArrangementPlan, frozen: frozenset[str]) -> ArrangementPlan:
+        dimensions = parse_feedback(feedback)
+        density = dimensions.get("density", 0)
+        energy = dimensions.get("energy", 0)
+        brightness = dimensions.get("brightness", 0)
+        tension = dimensions.get("tension", 0)
+        named = {role for role, words in {
+            "bass": ("bass",), "drums": ("drum", "drums"),
+            "melody": ("melody", "motif"), "harmony": ("harmony", "pad"),
+        }.items() if any(re.search(r"\b" + word + r"\b", feedback.lower()) for word in words)}
+        prior = {track.role: track for track in previous.tracks}
+        for track in plan.tracks:
+            if track.role in frozen and track.role in prior:
+                track.notes = [note.model_copy(deep=True) for note in prior[track.role].notes]
+                continue
+            if named and track.role not in named:
+                continue
+            notes = track.notes
+            if density < 0:
+                notes = [n for i, n in enumerate(notes) if i % 2 == 0 or (track.role == "drums" and n.pitch in (36, 38))]
+            shaped = []
+            for note in notes:
+                pitch_shift = brightness * (3 if track.role == "bass" else 5) if track.role != "drums" else 0
+                pitch = max(0, min(127, note.pitch + pitch_shift))
+                velocity = max(1, min(127, note.velocity + 15 * energy))
+                duration = note.duration
+                if track.role == "melody" and tension:
+                    duration = .25 if tension > 0 else .7
+                shaped.append(note.model_copy(update={"pitch": pitch, "velocity": velocity, "duration": duration}))
+            track.notes = shaped
+        return plan
+
     def _revise(self, text: str) -> dict:
         frozen = self._frozen_parts(text)
         self.feedback.append(text)
+        accumulated = " ".join(self.feedback)
         brief = self.brief.model_copy(deep=True)
-        brief.intent += " [feedback: " + " ".join(self.feedback) + "]"
+        brief.intent += " [feedback: " + accumulated + "]"
         previous = self.plan
-        self.plan = ArrangementPlanner().plan(brief, previous=previous, frozen=frozenset(frozen))
+        if previous is not None and previous.form:
+            self.plan = self._apply_song_feedback(
+                plan_song(brief, form=form_used(previous), groove=previous.groove_name),
+                accumulated,
+                previous,
+                frozenset(frozen),
+            )
+        else:
+            self.plan = ArrangementPlanner().plan(brief, previous=previous, frozen=frozenset(frozen))
         if not self.live:
             execution = self.adapter.create_arrangement(self.plan)
         else:
-            execution = self.adapter.create_arrangement(self.plan)
-            self.track_indices = {x["role"]: x["index"] for x in execution.get("created_tracks", [])}
+            tracks = {r: idx for r, idx in self._source_tracks().items() if idx >= 0}
+            if tracks:
+                execution = self.adapter.update_arrangement(self.plan, tracks)
+            else:
+                execution = self.adapter.create_arrangement(self.plan)
+                self.track_indices = {x["role"]: x["index"] for x in execution.get("created_tracks", [])}
         entry = self._record_round("revise", text, frozen)
         return {"status": "revised", "brief": brief.model_dump(), "execution": execution, **entry}
 
@@ -155,10 +201,6 @@ class CreativeSession:
             return {"status": "error", "error": str(exc), "context_turn": len(self.context)}
 
     @staticmethod
-    def _is_command(text: str) -> bool:
-        return any(text.startswith(x) for x in ("make ", "keep ", "change ", "save ", "use ", "approve", "exit", "quit", "yes"))
-
-    @staticmethod
     def _looks_like_create(text: str) -> bool:
         return any(x in text for x in ("make ", "create ", "build ", "groove", "arrangement"))
 
@@ -185,7 +227,7 @@ class CreativeSession:
             existing = self._live_tracks()
             if existing:
                 self.track_indices = {"drums": existing.get("NOCTURNE Drums", -1), "bass": existing.get("NOCTURNE Bass", -1), "harmony": existing.get("NOCTURNE Atmosphere", -1), "melody": existing.get("NOCTURNE Motif", -1)}
-                execution = {"status": "reused_existing_muse_tracks", "tracks": existing, "verified": True}
+                execution = {"status": "reused_existing_nocturne_tracks", "tracks": existing, "verified": True}
             else:
                 execution = self.adapter.create_arrangement(self.plan)
                 self.track_indices = {x["role"]: x["index"] for x in execution["created_tracks"]}
@@ -249,18 +291,6 @@ class CreativeSession:
             result["manual_save_reminder"] = "Press Cmd+S manually." if not self.adapter.save().get("saved") else None
             return result
         return {"status": "planned", "mode": "arrangement", "location": "Arrangement timeline", "sections": [x[0] for x in sections], "branch_id": self.selected_branch["id"], "source_preserved": True}
-
-    def _revise_bass(self) -> dict:
-        if self.live:
-            bass = self.track_indices.get("bass", self._live_tracks().get("NOCTURNE Bass", -1)); drums = self.track_indices.get("drums", self._live_tracks().get("NOCTURNE Drums", -1))
-            before_drums = self.adapter._call("get_clip_notes", {"track_index": drums, "clip_index": 0})
-            revision = self.adapter.revise_bass(bass, 8)
-            after_drums = self.adapter._call("get_clip_notes", {"track_index": drums, "clip_index": 0})
-            return {"status": "revised", "element": "bass rhythm", "changed": revision["changed"], "drums_unchanged": before_drums == after_drums, "manual_save_reminder": "Press Cmd+S manually." if not self.adapter.save().get("saved") else None}
-        track = next(t for t in self.plan.tracks if t.role == "bass")
-        original = track.notes; track.notes = [n.model_copy(update={"start": n.start + (.25 if i % 2 else 0)}) for i,n in enumerate(original)]
-        self.adapter.create_arrangement(self.plan)
-        return {"status": "revised", "element": "bass rhythm", "changed": original != track.notes, "drums_unchanged": True}
 
     def _session_mode(self) -> dict:
         if not self.live:

@@ -73,7 +73,7 @@ class IntentInterpreter:
             bpm = float(76 + int.from_bytes(digest[:8], "big") % 17)
         match = re.search(r"(\d{2,3})\s*bpm", lower)
         if match:
-            bpm = float(match.group(1))
+            bpm = max(20.0, min(300.0, float(match.group(1))))
         key_match = re.search(r"(?<![a-z])([a-g])\s*([#♯b♭]?)\s+(major|minor)\b", lower)
         if key_match:
             tonic, accidental, mode_name = key_match.groups()

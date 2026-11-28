@@ -100,6 +100,20 @@ class AbletonBridgeAdapter:
                 "exact_state": self.capture_state(indices),
                 "verified": after.get("track_count",0) >= before.get("track_count",0)+len(created)}
 
+    def update_arrangement(self, plan: ArrangementPlan, track_indices: dict[str, int]) -> dict:
+        updated = []
+        for track in plan.tracks:
+            index = track_indices.get(track.role, -1)
+            if index < 0:
+                continue
+            notes = [{"pitch": n.pitch, "start_time": n.start, "duration": n.duration, "velocity": n.velocity} for n in track.notes]
+            self._call("add_notes_to_clip", {"track_index": index, "clip_index": 0, "notes": notes})
+            updated.append({"index": index, "role": track.role, "name": track.name, "note_count": len(notes)})
+        indices = [item["index"] for item in updated]
+        return {"adapter": "ableton-remote-script", "updated_tracks": updated,
+                "exact_state": self.capture_state(indices) if indices else None,
+                "verified": bool(updated)}
+
     def revise_bass(self, track_index: int, bars: int = 8) -> dict:
         before = self._call("get_clip_notes", {"track_index": track_index, "clip_index": 0})
         # Preserve pitch/velocity but move selected attacks off the quarter notes.

@@ -20,8 +20,8 @@ nocturne demo --prompt "dark and tense, 92 bpm"
 
 That runs the offline pipeline (mock DAW) and writes:
 
-- `data/projects/muse_sketch.mid`
-- `data/projects/muse_sketch.json`
+- `data/projects/nocturne_sketch.mid`
+- `data/projects/nocturne_sketch.json`
 
 `data/` is gitignored.
 

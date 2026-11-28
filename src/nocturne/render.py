@@ -35,7 +35,7 @@ def user_soundfont_dir() -> Path:
 
 def _legacy_soundfont_dir() -> Path:
     # Pre-rename installs (when the project was called MUSE) put fonts here.
-    return Path.home() / ".local" / "share" / "nocturne" / "soundfonts"
+    return Path.home() / ".local" / "share" / "muse" / "soundfonts"
 
 
 def _soundfont_install_message(prefix: str) -> str:

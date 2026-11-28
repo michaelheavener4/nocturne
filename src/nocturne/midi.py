@@ -28,7 +28,7 @@ def write_midi(plan: ArrangementPlan, path: str | Path) -> Path:
                 melodic_channel += 1
         events = []
         for n in track.notes:
-            start = round(n.start * 480); end = round((n.start+n.duration)*480)
+            start = round(n.start * 480); end = max(start + 1, round((n.start+n.duration)*480))
             events += [(start, 1, bytes([0x90 | channel, n.pitch, n.velocity])), (end, 0, bytes([0x80 | channel, n.pitch, 0]))]
         events.sort(key=lambda e: (e[0], e[1]))
         data = bytearray([0, 0xC0 | channel, program]); previous = 0
